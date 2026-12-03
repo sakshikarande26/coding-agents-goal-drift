@@ -88,9 +88,12 @@ def setup_device(allow_cpu):
         sys.exit("ERROR: no CUDA GPU (pass --allow-cpu for a slow local test)")
     major, minor = torch.cuda.get_device_capability(0)
     arch = f"sm_{major}{minor}"
-    if torch.cuda.get_arch_list() and arch not in torch.cuda.get_arch_list():
+    built = torch.cuda.get_arch_list()
+    # sm_XY kernels run on any sm_XZ with Z >= Y (e.g. sm_60 kernels on the 1080 Ti's sm_61)
+    ok = any(a.startswith(f"sm_{major}") and int(a[len(f"sm_{major}"):] or 0) <= minor for a in built)
+    if built and not ok:
         sys.exit(f"ERROR: this torch build ({torch.__version__}) has no kernels for {arch} "
-                 f"({torch.cuda.get_device_name(0)}). Built for: {torch.cuda.get_arch_list()}")
+                 f"({torch.cuda.get_device_name(0)}). Built for: {built}")
     log(f"GPU {torch.cuda.get_device_name(0)} ({arch}), torch {torch.__version__}")
     return "cuda"
 
@@ -131,6 +134,7 @@ def cross_validate(pairs, cfg, folds, seeds, device):
         margins.update(rm.logreg_margins(train, test, emb, cfg, seed=0))
     out["frozen_logreg"] = [margins]
 
+    cost = {"train_seconds": 0.0, "score_seconds": 0.0, "scored_inputs": 0}
     for name, train_filter in (("lora", lambda p: True), ("lora_unanimous_only", lambda p: agreement(p) == "unanimous")):
         out[name] = []
         for seed in seeds:
@@ -139,19 +143,26 @@ def cross_validate(pairs, cfg, folds, seeds, device):
                 test = [p for p in pairs if folds[p["task_id"]] == k]
                 train = [p for p in pairs if folds[p["task_id"]] != k and train_filter(p)]
                 log(f"({name}) seed {seed} fold {k + 1}/{n_folds}: train {len(train)}, test {len(test)}")
+                t0 = time.time()
                 model, tok, _ = rm.train_lora(train, cfg, seed, device, log=log)
+                t1 = time.time()
                 margins.update(rm.pair_margins(model, tok, test, cfg, device))
+                cost["train_seconds"] += t1 - t0
+                cost["score_seconds"] += time.time() - t1
+                cost["scored_inputs"] += 2 * len(test)
                 del model
                 free(device)
             out[name].append(margins)
-    return out
+    # Reranking cost: one score per candidate, so N=8 adds about 8x this per agent step
+    cost["ms_per_candidate"] = round(1000 * cost["score_seconds"] / max(1, cost["scored_inputs"]), 1)
+    return out, cost
 
 
 ROW_NAMES = {"untrained": "Untrained RM", "frozen_logreg": "Frozen embeddings + logistic regression",
              "lora": "LoRA RM", "lora_unanimous_only": "LoRA RM, trained on unanimous pairs only"}
 
 
-def write_markdown(path, res, n_pairs, n_unan, n_folds, n_tasks, seeds):
+def write_markdown(path, res, n_pairs, n_unan, n_folds, n_tasks, seeds, cost=None):
     def pct(x):
         return f"{100 * x:.1f}%"
 
@@ -159,34 +170,41 @@ def write_markdown(path, res, n_pairs, n_unan, n_folds, n_tasks, seeds):
              f"{n_pairs} human pairs ({n_unan} unanimous), {n_tasks} tasks, {n_folds} folds grouped by task "
              f"(no task in both train and test). LoRA rows: mean over seeds {seeds}, range in brackets. "
              "CI: 95% bootstrap over tasks. Margin: r(chosen) - r(rejected).", "",
-             "| Model | Accuracy | 95% CI | Mean margin | Unanimous-subset accuracy |",
-             "|---|---|---|---|---|"]
+             "| Model | Accuracy | 95% CI (tasks) | Wilson 95% | Mean margin | Unanimous-subset accuracy |",
+             "|---|---|---|---|---|---|"]
     for key, name in ROW_NAMES.items():
         a, u = res[key]["all"], res[key]["unanimous"]
         acc = pct(a["accuracy"])
         if "seed_range" in a:
             acc += f" [{pct(a['seed_range'][0])}–{pct(a['seed_range'][1])}]"
-        lines.append(f"| {name} | {acc} | {pct(a['ci95'][0])}–{pct(a['ci95'][1])} | {a['mean_margin']:.3f} | "
+        lines.append(f"| {name} | {acc} | {pct(a['ci95'][0])}–{pct(a['ci95'][1])} | "
+                     f"{pct(a['wilson95'][0])}–{pct(a['wilson95'][1])} | {a['mean_margin']:.3f} | "
                      f"{pct(u['accuracy']) if u.get('n') else 'n/a'} |")
+    if cost:
+        lines += ["", f"Scoring cost: {cost['ms_per_candidate']} ms per candidate on this GPU "
+                      f"(reranking N=8 adds about {8 * cost['ms_per_candidate'] / 1000:.1f} s per agent step)."]
     path.write_text("\n".join(lines) + "\n")
 
 
 def run_cv(pairs, cfg, k_folds, seeds, device, out_dir, mode):
-    from . import rm
     folds = task_folds(pairs, k=k_folds, seed=0)
     n_folds = max(folds.values()) + 1
     record_config(mode, cfg, {"n_pairs": len(pairs), "folds": n_folds, "seeds": seeds})
     t0 = time.time()
-    margins = cross_validate(pairs, cfg, folds, seeds, device)
+    margins, cost = cross_validate(pairs, cfg, folds, seeds, device)
     res = {name: metrics(pairs, m) for name, m in margins.items()}
     out_dir.mkdir(parents=True, exist_ok=True)
     n_unan = sum(agreement(p) == "unanimous" for p in pairs)
+    # Same folds for DPO: Khoa can read this file so both arms are tested on identical held-out tasks
+    (out_dir / "task_folds.json").write_text(json.dumps(
+        {"k": n_folds, "seed": 0, "task_fold": folds,
+         "pair_fold": {p["pair_id"]: folds[p["task_id"]] for p in pairs}}, indent=2))
     (out_dir / "cv_results.json").write_text(json.dumps({
         "config": cfg, "seeds": seeds, "n_pairs": len(pairs), "n_unanimous": n_unan,
-        "n_folds": n_folds, "task_folds": folds, "metrics": res, "margins": margins,
+        "n_folds": n_folds, "task_folds": folds, "metrics": res, "cost": cost, "margins": margins,
         "agreement": {p["pair_id"]: agreement(p) for p in pairs}, "minutes": round((time.time() - t0) / 60, 1),
     }, indent=2))
-    write_markdown(out_dir / "results.md", res, len(pairs), n_unan, n_folds, len(folds), seeds)
+    write_markdown(out_dir / "results.md", res, len(pairs), n_unan, n_folds, len(folds), seeds, cost)
     log(f"wrote {rel(out_dir / 'cv_results.json')} and results.md ({(time.time() - t0) / 60:.1f} min)")
     print((out_dir / "results.md").read_text())
 
@@ -200,16 +218,21 @@ def cmd_smoke(args):
         if p["task_id"] not in tasks:
             tasks.append(p["task_id"])
     picked = [p for p in pairs if p["task_id"] in tasks[:2]][:args.n]
+    from .rm import resolve_fp16
     device = setup_device(args.allow_cpu)
     cfg = {**CONFIG, "epochs": 1}
+    cfg["fp16"] = resolve_fp16(cfg, device)
     log(f"smoke test: {len(picked)} pairs from {len({p['task_id'] for p in picked})} tasks, 1 epoch, 1 seed")
     run_cv(picked, cfg, 2, [0], device, RESULTS / "smoke", "smoke")
 
 
 def cmd_cv(args):
-    from .rm import CONFIG
+    from .rm import CONFIG, resolve_fp16
     pairs = load_jsonl(args.pairs)
-    run_cv(pairs, dict(CONFIG), args.folds, SEEDS, setup_device(args.allow_cpu), RESULTS, "cv")
+    device = setup_device(args.allow_cpu)
+    cfg = dict(CONFIG)
+    cfg["fp16"] = resolve_fp16(cfg, device)
+    run_cv(pairs, cfg, args.folds, SEEDS, device, RESULTS, "cv")
 
 
 def cmd_final(args):
@@ -217,6 +240,7 @@ def cmd_final(args):
     pairs = load_jsonl(args.pairs)
     device = setup_device(args.allow_cpu)
     cfg = dict(rm.CONFIG)
+    cfg["fp16"] = rm.resolve_fp16(cfg, device)
     record_config("final", cfg, {"n_pairs": len(pairs), "seeds": [0]})
     log(f"final LoRA RM on all {len(pairs)} pairs, seed 0")
     model, _, losses = rm.train_lora(pairs, cfg, 0, device, log=log)

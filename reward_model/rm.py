@@ -26,7 +26,8 @@ CONFIG = {
     "lr": 1e-4,
     "epochs": 2,
     "grad_accum": 4,             # pairs per optimizer step
-    "fp16": True,                # fp16 autocast with fp32 master weights (the 1080 Ti has no bf16)
+    "fp16": "auto",              # fp16 autocast only on GPUs with tensor cores (>= sm_70). The 1080 Ti (sm_61)
+                                 # runs fp16 math at 1/64 of fp32 speed, so it trains in fp32 there.
     "grad_checkpointing": True,
     "logreg_C": 1.0,
 }
@@ -48,8 +49,15 @@ def load_tokenizer(cfg):
     return tok
 
 
+def resolve_fp16(cfg, device):
+    """Turn fp16='auto' into True/False for this device."""
+    if cfg["fp16"] == "auto":
+        return device == "cuda" and torch.cuda.get_device_capability(0)[0] >= 7
+    return bool(cfg["fp16"]) and device == "cuda"
+
+
 def _autocast(cfg, device):
-    return torch.autocast("cuda", dtype=torch.float16, enabled=cfg["fp16"] and device == "cuda")
+    return torch.autocast("cuda", dtype=torch.float16, enabled=cfg["fp16"] is True and device == "cuda")
 
 
 def _encode(tok, text, cfg, device):
@@ -92,7 +100,7 @@ def train_lora(pairs, cfg, seed, device, log=print):
     model = get_peft_model(model, LoraConfig(task_type="SEQ_CLS", r=cfg["lora_r"], lora_alpha=cfg["lora_alpha"],
                                              lora_dropout=cfg["lora_dropout"], target_modules=cfg["lora_targets"]))
     opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=cfg["lr"])
-    scaler = torch.amp.GradScaler("cuda", enabled=cfg["fp16"] and device == "cuda")
+    scaler = torch.amp.GradScaler("cuda", enabled=cfg["fp16"] is True and device == "cuda")
     rng = random.Random(seed)
     epoch_losses = []
     for epoch in range(cfg["epochs"]):
@@ -120,7 +128,7 @@ def frozen_embeddings(pairs, cfg, device):
     """Model (b) features: {pair_id: (emb_chosen, emb_rejected)}, mean-pooled last hidden state, frozen."""
     from transformers import AutoModel
     tok = load_tokenizer(cfg)
-    dtype = torch.float16 if cfg["fp16"] and device == "cuda" else torch.float32
+    dtype = torch.float16 if cfg["fp16"] is True and device == "cuda" else torch.float32
     model = AutoModel.from_pretrained(cfg["base_model"], torch_dtype=dtype).to(device).eval()
 
     def embed(text):
@@ -165,6 +173,7 @@ class RewardModel:
         adapter_dir = Path(adapter_dir).expanduser()
         self.cfg = json.loads((adapter_dir / "rm_config.json").read_text())
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+        self.cfg["fp16"] = resolve_fp16(self.cfg, self.device)
         self.tok = load_tokenizer(self.cfg)
         base = load_scorer(self.cfg, 0, self.device)
         self.model = PeftModel.from_pretrained(base, adapter_dir).to(self.device).eval()
@@ -174,3 +183,20 @@ class RewardModel:
         item = {"prompt_messages": prefix}
         return [float(reward(self.model, self.tok, format_candidate(item, c), self.cfg, self.device))
                 for c in candidates]
+
+    def score_command(self, prefix, command):
+        """Same as score() for one bash command string. Matches the scorer interface in reranking/rerank.py
+        (scorer.score(prefix, action)) via RerankScorer below."""
+        msg = {"role": "assistant", "content": "",
+               "tool_calls": [{"function": {"name": "bash", "arguments": json.dumps({"command": command})}}]}
+        return self.score(prefix, [msg])[0]
+
+
+class RerankScorer:
+    """Drop-in scorer for reranking/rerank.py: rerank_step(url, model, prefix, RerankScorer(rm), n=8)."""
+
+    def __init__(self, reward_model):
+        self.rm = reward_model
+
+    def score(self, prefix, action):
+        return self.rm.score_command(prefix, action)

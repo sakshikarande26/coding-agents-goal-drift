@@ -121,6 +121,16 @@ def bootstrap_ci(values, groups, n_boot=2000, seed=0):
     return [means[int(0.025 * n_boot)], means[int(0.975 * n_boot) - 1]]
 
 
+def wilson_ci(successes, n, z=1.96):
+    """95% Wilson interval for a proportion (treats pairs as independent; the bootstrap over tasks does not)."""
+    if n == 0:
+        return [0.0, 1.0]
+    p = successes / n
+    centre = (p + z * z / (2 * n)) / (1 + z * z / n)
+    half = z * ((p * (1 - p) / n + z * z / (4 * n * n)) ** 0.5) / (1 + z * z / n)
+    return [max(0.0, centre - half), min(1.0, centre + half)]
+
+
 def metrics(pairs, margins_by_seed):
     """Accuracy, 95% CI (bootstrap over tasks), mean margin, and the same on the unanimous subset.
     margins_by_seed: list (one per seed) of {pair_id: margin}. With several seeds, a pair counts as the
@@ -133,6 +143,7 @@ def metrics(pairs, margins_by_seed):
         per_seed = [sum(m[p["pair_id"]] > 0 for p in subset) / len(subset) for m in margins_by_seed]
         out = {"n": len(subset), "accuracy": sum(correct) / len(subset),
                "ci95": bootstrap_ci(correct, [p["task_id"] for p in subset]),
+               "wilson95": wilson_ci(sum(correct), len(subset)),
                "mean_margin": sum(margin) / len(subset)}
         if len(margins_by_seed) > 1:
             out.update(seed_accuracies=per_seed, seed_range=[min(per_seed), max(per_seed)])

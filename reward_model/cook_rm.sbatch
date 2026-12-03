@@ -20,7 +20,7 @@ REPO=${REPO:-$HOME/coding-agents-goal-drift}
 OUT=${OUT:-$HOME/goal-drift-work/reward_model}
 STEPS=${*:-smoke cv final}
 
-source "$HOME/venvs/goal-drift/bin/activate"
+source "${VENV:-$HOME/venvs/reward-model}/bin/activate"   # torch cu126 build: runs on the 1080 Ti (sm_61)
 export PYTHONUNBUFFERED=1
 export HF_HOME=${HF_HOME:-$HOME/goal-drift-work/hf}
 nvidia-smi --query-gpu=name,memory.used,memory.total --format=csv,noheader

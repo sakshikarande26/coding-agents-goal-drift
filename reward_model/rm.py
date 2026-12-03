@@ -18,7 +18,7 @@ from .data import format_candidate
 # One fixed configuration, chosen before any results and never tuned on the eval folds.
 CONFIG = {
     "base_model": "Qwen/Qwen3-0.6B",
-    "max_tokens": 1024,          # inputs are short by design (issue + 3 steps + command); left side cut if longer
+    "max_tokens": 2048,          # longest pilot input is ~1,500 tokens, so nothing is cut; left side cut if longer
     "lora_r": 16,                # same rank and alpha as Khoa's DPO run
     "lora_alpha": 32,
     "lora_dropout": 0.05,

@@ -33,7 +33,7 @@ scores = rm.score(prefix_messages, candidate_messages)
 
 ## Input format
 
-Task issue (up to 2,000 characters) + the last 3 steps (command + output clipped to 400 characters) + the candidate's command. No model reasoning, matching what we judged when labeling. Up to 1,024 tokens; if longer, the start is cut so the candidate command is always kept. Khoa's DPO uses the full history (up to 14,000 tokens) with the candidates' reasoning; this input is shorter by design so a 0.6B model fits on an 11 GB GPU.
+Task issue (up to 2,000 characters) + the last 3 steps (command + output clipped to 400 characters) + the candidate's command. No model reasoning, matching what we judged when labeling. Up to 2,048 tokens (the longest pilot input is about 1,500, so none is cut); if longer, the start is cut so the candidate command is always kept. Khoa's DPO uses the full history (up to 14,000 tokens) with the candidates' reasoning; this input is shorter by design so a 0.6B model fits on an 11 GB GPU.
 
 ## Fixed settings
 

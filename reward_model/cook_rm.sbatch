@@ -1,10 +1,12 @@
 #!/bin/bash
-# Reward model on COOK: smoke test, cross-validation, then the final model. One 1080 Ti, under 2 hours.
+# Reward model on COOK: smoke test, cross-validation, then the final model. One gtx GPU (1080 Ti or TITAN X), about 1 hour.
 #
-# Build the pairs first (needs the pilot30 pair_items.jsonl), then submit from the logs folder:
-#   cd ~/coding-agents-goal-drift && python -m reward_model.run prepare --items <pair_items.jsonl>
-#   cd ~/goal-drift-work/logs && sbatch ~/coding-agents-goal-drift/reward_model/cook_rm.sbatch
-# Run only some steps:  sbatch .../cook_rm.sbatch smoke
+# The 40 training pairs are already in reward_model/data/. Submit from the logs folder:
+#   cd ~/goal-drift-work/logs && sbatch --exclude=cook033,cook034,cook037 ~/coding-agents-goal-drift/reward_model/cook_rm.sbatch
+# Run only some steps:  sbatch ... cook_rm.sbatch smoke
+# Environment: ~/venvs/reward-model, see requirements.txt (set VENV=... to use another).
+# Skip cook033, cook034, cook037: CUDA fails to start there (cuInit error 3 / broken GPU, checked 2026-12-03).
+# Set REPO=... if the branch is checked out somewhere else (e.g. a git worktree).
 #
 #SBATCH --job-name=reward-model
 #SBATCH --partition=gtx

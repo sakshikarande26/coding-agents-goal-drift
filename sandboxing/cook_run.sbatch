@@ -29,6 +29,9 @@ FA=${FA:-off}       # flash attention. On the 1080 Ti it is 5x slower at 4k cont
 UBATCH=${UBATCH:-256}  # prompt chunk size. Without flash attention the default 512 needs a 1.1 GB buffer that does not fit
 NP=${NP:-1}         # parallel slots: 8 for the rerank arms (--condition untrained_rm / rm_rerank), each gets CTX tokens
 LORA=${LORA:-}      # dpo arm: path to the DPO adapter .gguf (--condition dpo)
+VENV=${VENV:-$HOME/venvs/goal-drift}   # rm_rerank also needs torch + peft: use ~/venvs/reward-model
+# Rerank arms: 8 slots x 16k tokens need ~19 GB of KV cache, so request 4 GPUs (sbatch --gres=gpu:4);
+# llama-server splits the layers across all visible GPUs. The reward model runs on the first GPU.
 
 SHARD=${SLURM_ARRAY_TASK_ID:-0}
 # Fixed total, not SLURM_ARRAY_TASK_COUNT: resubmitting only some shards (--array=1,11) must keep each shard's tasks.
@@ -39,7 +42,7 @@ LOGS=$HOME/goal-drift-work/logs
 export UDOCKER_DIR=$HOME/goal-drift-work/udocker/shard_$SHARD
 
 module load "$LLAMA_MODULE"
-source "$HOME/venvs/goal-drift/bin/activate"
+source "$VENV/bin/activate"
 mkdir -p "$LOGS" "$UDOCKER_DIR"
 [ -d "$UDOCKER_DIR/bin" ] || udocker install > /dev/null
 

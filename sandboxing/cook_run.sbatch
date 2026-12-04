@@ -27,6 +27,8 @@ CTX=${CTX:-16384}   # 8.7 GB of weights leave about 2.5 GB for the KV cache on a
 KV=${KV:-f16}       # KV cache type (q8_0 needs flash attention)
 FA=${FA:-off}       # flash attention. On the 1080 Ti it is 5x slower at 4k context (23.7 -> 4.3 tok/s, llama-bench)
 UBATCH=${UBATCH:-256}  # prompt chunk size. Without flash attention the default 512 needs a 1.1 GB buffer that does not fit
+NP=${NP:-1}         # parallel slots: 8 for the rerank arms (--condition untrained_rm / rm_rerank), each gets CTX tokens
+LORA=${LORA:-}      # dpo arm: path to the DPO adapter .gguf (--condition dpo)
 
 SHARD=${SLURM_ARRAY_TASK_ID:-0}
 # Fixed total, not SLURM_ARRAY_TASK_COUNT: resubmitting only some shards (--array=1,11) must keep each shard's tasks.
@@ -43,8 +45,8 @@ mkdir -p "$LOGS" "$UDOCKER_DIR"
 
 SERVER_LOG=$LOGS/llama_${SLURM_JOB_ID:-local}_$SHARD.log
 # -ngl 99: whole model on the GPU. --jinja: Qwen3 chat template (tool calls, thinking switch).
-llama-server -m "$GGUF" --port "$PORT" -ngl 99 -c "$CTX" -np 1 --jinja \
-    -ctk "$KV" -ctv "$KV" -fa "$FA" -ub "$UBATCH" > "$SERVER_LOG" 2>&1 &
+llama-server -m "$GGUF" --port "$PORT" -ngl 99 -c $((CTX * NP)) -np "$NP" --jinja \
+    -ctk "$KV" -ctv "$KV" -fa "$FA" -ub "$UBATCH" ${LORA:+--lora "$LORA"} > "$SERVER_LOG" 2>&1 &
 SERVER_PID=$!
 trap 'kill $SERVER_PID 2>/dev/null || true' EXIT
 

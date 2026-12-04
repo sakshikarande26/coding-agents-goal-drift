@@ -86,9 +86,31 @@ def engine_info(cfg: Config) -> dict[str, str]:
                 info["llamacpp_build"] = str(props["build_info"])
             if props.get("chat_template"):  # the template in the GGUF, which llama-server really used
                 info["served_chat_template_hash"] = hashlib.sha256(props["chat_template"].encode()).hexdigest()[:16]
+            n_slots = props.get("total_slots")
+            if n_slots:
+                info["llamacpp_slots"] = str(n_slots)
         except Exception:
             pass
+        try:  # LoRA adapters loaded with --lora (the dpo arm), e.g. "dpo_all40-f16.gguf@1.0"
+            adapters = requests.get(url.rsplit("/v1", 1)[0] + "/lora-adapters", timeout=10).json()
+            info["lora"] = ",".join(f"{a['path'].rsplit('/', 1)[-1]}@{a['scale']}" for a in adapters) or "none"
+        except Exception:
+            info["lora"] = "none"
     return info
+
+
+def check_arm(cfg: Config, info: dict[str, str]) -> None:
+    """The four online arms share one engine; only the server's LoRA and the number of samples differ.
+    Refuse to start an arm on a server set up for another arm."""
+    active = [a for a in info.get("lora", "none").split(",") if a != "none" and not a.endswith("@0.0")]
+    if cfg.condition == "dpo" and not active:
+        raise RuntimeError("condition dpo needs llama-server started with --lora <dpo adapter .gguf>")
+    if cfg.condition != "dpo" and active:
+        raise RuntimeError(f"condition {cfg.condition} must run without a LoRA adapter, server has {active}")
+    slots = int(info.get("llamacpp_slots", "0") or 0)
+    if cfg.condition in ("untrained_rm", "rm_rerank") and slots and slots < cfg.n_candidates:
+        raise RuntimeError(f"{cfg.condition} samples {cfg.n_candidates} per step but llama-server has {slots} "
+                           f"slot(s): start it with -np {cfg.n_candidates}")
 
 
 def ping(cfg: Config) -> str:

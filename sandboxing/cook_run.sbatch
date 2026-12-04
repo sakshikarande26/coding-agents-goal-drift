@@ -38,8 +38,9 @@ SHARD=${SLURM_ARRAY_TASK_ID:-0}
 SHARDS=${SHARDS:-20}
 PORT=$((20000 + ${SLURM_JOB_ID:-0} % 10000))   # several jobs can share a node
 LOGS=$HOME/goal-drift-work/logs
-# Own udocker folder per shard: parallel pulls never write the same image layers at once.
-export UDOCKER_DIR=$HOME/goal-drift-work/udocker/shard_$SHARD
+# Own udocker folder per job name and shard: parallel pulls never write the same image layers at once, and
+# two arms running the same shard at once (e.g. plain and dpo) never delete each other's images.
+export UDOCKER_DIR=$HOME/goal-drift-work/udocker/${SLURM_JOB_NAME:-local}_shard_$SHARD
 
 module load "$LLAMA_MODULE"
 source "$VENV/bin/activate"

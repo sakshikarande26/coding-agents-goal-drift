@@ -82,6 +82,8 @@ class Config:
     max_repeats: int = 5
     condition: str = "unguided"
     split: str = "train"
+    n_candidates: int = 8  # untrained_rm / rm_rerank: samples per step (the server needs as many slots)
+    rm_path: str | None = None  # rm_rerank: folder of the trained reward model (reward_model/run.py final)
 
     # --- derived values ---
 
@@ -163,6 +165,10 @@ def _validate(cfg: Config) -> None:
         problems.append("n_tasks must be >= 1, or null for all tasks")
     if cfg.train_per_repo < 1 or cfg.heldout_per_repo < 0:
         problems.append("train_per_repo must be >= 1 and heldout_per_repo >= 0")
+    if cfg.condition in ("untrained_rm", "rm_rerank") and cfg.n_candidates < 2:
+        problems.append(f"{cfg.condition} needs n_candidates >= 2, got {cfg.n_candidates}")
+    if cfg.condition == "rm_rerank" and not (cfg.rm_path and (Path(cfg.rm_path).expanduser() / "rm_config.json").exists()):
+        problems.append(f"rm_rerank needs rm_path: a reward model folder with rm_config.json, got {cfg.rm_path!r}")
     if problems:
         raise ConfigError("Bad config:\n  - " + "\n  - ".join(problems))
 

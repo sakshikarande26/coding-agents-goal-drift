@@ -137,7 +137,12 @@ def cmd_run(cfg: Config, shard: tuple[int, int]) -> int:
     try:
         print("Model says:", server.ping(cfg)[:200])
         versions = {**get_versions(cfg), **server.engine_info(cfg)}
+        if cfg.condition in ("untrained_rm", "rm_rerank"):
+            versions["n_candidates"] = cfg.n_candidates
+        if cfg.condition == "rm_rerank":
+            versions["rm_path"] = cfg.rm_path
         print(versions)
+        server.check_arm(cfg, versions)
         done, skipped = [], []
         for task in tasks:
             print(f"\n=== {task.repo} {task.task_id[:8]} ===")
@@ -221,6 +226,10 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--run-name", type=str, help="override run_name (results/<run_name>/)")
         p.add_argument("--steps", type=int, help="override step_limit")
         p.add_argument("--no-thinking", action="store_true", help="run with thinking off")
+        p.add_argument("--condition", type=str,
+                       help="unguided | dpo (server with --lora) | untrained_rm (random of N) | rm_rerank (reward model picks)")
+        p.add_argument("--n-candidates", type=int, help="samples per step for untrained_rm / rm_rerank (default 8)")
+        p.add_argument("--rm-path", type=str, help="reward model folder for rm_rerank")
         p.add_argument("--server-url", type=str,
                        help="use a model server that is already running, e.g. llama-server on COOK")
         if name == "smoke":
@@ -231,7 +240,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     cfg = load_config(args.config, n_tasks=args.n_tasks, work_dir=args.work_dir, run_name=args.run_name,
                       step_limit=args.steps, thinking=False if args.no_thinking else None,
-                      split=args.split, seeds=args.seeds, server_url=args.server_url)
+                      split=args.split, seeds=args.seeds, server_url=args.server_url, condition=args.condition,
+                      n_candidates=args.n_candidates, rm_path=args.rm_path)
 
     if args.command == "sample":
         return cmd_sample(cfg)

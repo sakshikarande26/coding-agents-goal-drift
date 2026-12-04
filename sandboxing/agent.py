@@ -145,6 +145,9 @@ def make_model(cfg: Config, seed: int) -> LitellmModel:
         model_kwargs={"api_base": cfg.server.url, **sampling, "seed": seed, "extra_body": extra_body},
     )
     if cfg.condition in RERANK_CONDITIONS:
+        # 8 thinking samples share the GPU, so one step can take several minutes (litellm's default is 600 s,
+        # and a timeout re-sends all 8). 1 hour per request.
+        kwargs["model_kwargs"]["timeout"] = 3600
         return RerankModel(scorer=make_scorer(cfg, seed), n=cfg.n_candidates, **kwargs)
     return HistoryModel(**kwargs)  # unguided, and dpo (same model, the server applies the LoRA adapter)
 

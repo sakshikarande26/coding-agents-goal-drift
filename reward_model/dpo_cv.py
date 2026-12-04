@@ -18,7 +18,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "reranking"))   # train_dpo.py does `from rerank import BASH_TOOL`
 
-from .data import agreement, load_jsonl, metrics   # noqa: E402
+from .data import agreement, bootstrap_ci, load_jsonl, metrics   # noqa: E402
 
 PAIRS = HERE / "data" / "annotated_pilot40.jsonl"
 FOLDS = HERE / "results" / "task_folds.json"
@@ -160,10 +160,37 @@ def cmd_summarize(args):
         a, u = m["all"], m["unanimous"]
         lines.append(f"| {name} | {pct(a['accuracy'])} | {pct(a['ci95'][0])}–{pct(a['ci95'][1])} | "
                      f"{pct(u['accuracy']) if u.get('n') else 'n/a'} |")
+
+    # Paired difference on the same pairs: RM (fraction of seeds right) minus DPO (right or not), bootstrap over tasks.
+    rm_margins = json.loads((HERE / "results" / "cv_results.json").read_text())["margins"]["lora"]
+    diff = [sum(s[p["pair_id"]] > 0 for s in rm_margins) / len(rm_margins) - (margins[p["pair_id"]] > 0)
+            for p in scored]
+    diff_ci = bootstrap_ci(diff, [p["task_id"] for p in scored])
+    # TRL's own eval accuracy, pooled over folds (same pairs, computed inside DPOTrainer.evaluate()).
+    summaries = [json.loads((runs / f"fold_{k}" / "summary.json").read_text())
+                 for k in range(json.loads(Path(args.folds).read_text())["k"])]
+    trl_right = sum(round(s["trl_eval"]["eval_rewards/accuracies"] * s["n_eval"]) for s in summaries)
+    n_eval = sum(s["n_eval"] for s in summaries)
+    dpo_right = sum(margins[p["pair_id"]] > 0 for p in scored)
+    a0 = summaries[0]["args"]
+    lines += ["",
+              f"- LoRA reward model minus DPO, same pairs: {100 * sum(diff) / len(diff):+.1f} points "
+              f"(95% CI {100 * diff_ci[0]:+.1f} to {100 * diff_ci[1]:+.1f}, bootstrap over tasks).",
+              f"- DPO accuracy is {dpo_right}/{len(scored)}, scored per pair with the DPO implicit reward. "
+              f"TRL's own eval gives {trl_right}/{n_eval}: most DPO margins are within ±0.1, so bf16 noise flips "
+              "some pairs between the two scoring paths.",
+              f"- DPO: {a0['model']}" + (f" (revision `{args.base_revision}`)" if args.base_revision else "") +
+              f", LoRA r={a0['lora_r']}, beta {a0['beta']}, lr {a0['lr']}, {a0['epochs']:g} epochs, "
+              f"grad accum {a0['grad_accum']}, seed {a0['seed']}, bf16, 1 seed. GPUs: "
+              f"{', '.join(sorted({s['gpu'] for s in summaries}))}.",
+              "- Reward model: Qwen3-0.6B, 3 seeds, fp32. Inputs differ by design (see README)."]
     out = HERE / "results" / "dpo_vs_rm.md"
     out.write_text("\n".join(lines) + "\n")
     (HERE / "results" / "dpo_cv_results.json").write_text(json.dumps(
-        {"metrics": dpo, "margins": margins, "agreement": {p["pair_id"]: agreement(p) for p in scored}}, indent=2))
+        {"metrics": dpo, "rm_minus_dpo": {"mean": sum(diff) / len(diff), "ci95": diff_ci},
+         "trl_eval_correct": trl_right, "base_revision": args.base_revision,
+         "fold_summaries": summaries, "margins": margins,
+         "agreement": {p["pair_id"]: agreement(p) for p in scored}}, indent=2))
     print(out.read_text())
 
 
@@ -194,6 +221,7 @@ def main():
     s.add_argument("--runs", required=True)
     s.add_argument("--pairs", default=PAIRS)
     s.add_argument("--folds", default=FOLDS)
+    s.add_argument("--base-revision", help="Hugging Face commit of the base model the folds were trained on")
     args = ap.parse_args()
     {"train": cmd_train, "summarize": cmd_summarize}[args.cmd](args)
 

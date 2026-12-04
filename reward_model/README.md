@@ -9,10 +9,12 @@ Bradley–Terry reward model trained on the human-labeled pilot pairs, evaluated
 | `data.py` | Loads pairs, `format_candidate()` (the one input format for training and reranking), task folds, bootstrap CI |
 | `rm.py` | The three models (untrained head, frozen embeddings + logistic regression, LoRA + Bradley–Terry) and `RewardModel.score()` |
 | `run.py` | `prepare`, `smoke`, `cv`, `final` commands |
+| `dpo_cv.py` | Runs Khoa's DPO (`reranking/train_dpo.py` settings) on the same 5 folds and writes `results/dpo_vs_rm.md` |
+| `unity_dpo_cv.sbatch` | One A100 per DPO fold on Unity |
 | `cook_rm.sbatch` | Runs smoke → cv → final on one COOK 1080 Ti in under 2 hours |
 | `annotations/` | The three human label sheets (no LLM sheet). David's `annotator_id` column was fixed to one value (`annotator_2`); labels unchanged |
 | `data/` | `annotated_pilot40.jsonl` (output of `labels_to_pairs.py`), the exact command, per-pair agreement |
-| `results/` | `cv_results.json`, `results.md`, `configs_tried.jsonl`, `final_config.json` |
+| `results/` | `cv_results.json`, `results.md`, `configs_tried.jsonl`, `final_config.json`, `dpo_vs_rm.md`, `dpo_cv_results.json`, `dpo_cv/` |
 
 ## Run (from the repo root)
 

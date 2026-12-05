@@ -30,7 +30,7 @@ What this branch produced, where each output lives, and what it is for.
 | All numbers, per-pair margins | `reward_model/results/cv_results.json` |
 | Task folds (shared with DPO) | `reward_model/results/task_folds.json` |
 | Every run's settings | `reward_model/results/configs_tried.jsonl` |
-| Final model (all 40 pairs) | COOK: `~/goal-drift-work/reward_model/final/` (not in git) |
+| Final model (all 40 pairs) | `reward_model/final/` (also on COOK: `~/goal-drift-work/reward_model/final/`) |
 
 ## 3. DPO adapter for the online test
 

@@ -34,14 +34,16 @@ What this branch produced, where each output lives, and what it is for.
 
 ## 3. DPO adapter for the online test
 
-Khoa's adapter trained on all 40 pairs, converted so it runs on the same engine as every other arm.
+Khoa's final adapter (job 2699851), trained on all 40 pairs: 3 epochs, lr 2e-5, beta 0.1, LoRA r=16, no eval split. Converted so it runs on the same engine as every other arm.
 
 | Output | Where |
 |---|---|
-| Original adapter (fp32, 175 MB) | COOK: `~/goal-drift-work/dpo_adapter_all40/adapter_model.safetensors` |
-| GGUF adapter (f16, 87 MB) | COOK: `~/goal-drift-work/dpo_adapter_all40/dpo_all40-f16.gguf` |
+| Original adapter (fp32, 175 MB) | COOK: `~/goal-drift-work/dpo_final/adapter_model.safetensors` |
+| GGUF adapter (f16, 87 MB) | COOK: `~/goal-drift-work/dpo_final/dpo_final-f16.gguf` |
 
-Check: loaded in `llama-server` on Qwen3-8B Q8. With the adapter on vs off, token log-probs differ (mean 0.012, max 0.27). With it off twice, they don't differ at all. So it is active. Greedy text was the same for the first 48 tokens: DPO's effect is small.
+Checksums are in `results/checksums.txt`. Each DPO run records `lora_adapter_sha256` and `lora_gguf_sha256` for the files the server actually loaded.
+
+An earlier conversion used Khoa's 36-pair draft (job 2447648) by mistake. It is kept in `~/goal-drift-work/dpo_draft36/` and was never used for a run. The on/off log-prob check (adapter on vs off changes log-probs) passes for any trained adapter, so it can't catch this kind of mix-up. The checksums are the real check.
 
 ## 4. DPO vs reward model on the same folds
 
@@ -77,4 +79,4 @@ Khoa ran DPO (Qwen3-8B + LoRA, his training settings, revision `b968826d`) on th
 
 1. Wire reranking into the agent loop (`sandboxing/agent.py`): 8 samples from llama-server, reward model picks.
 2. Time one step with N=8 on COOK, then choose how many held-out tasks to run.
-3. Online arms on the same engine: plain, random-of-8, RM rerank, DPO (`--lora dpo_all40-f16.gguf`).
+3. Online arms on the same engine: plain, random-of-8, RM rerank, DPO (`--lora dpo_final-f16.gguf`).

@@ -11,6 +11,7 @@ import time
 from urllib.parse import urlparse
 
 import hashlib
+from pathlib import Path
 
 import requests
 
@@ -94,6 +95,12 @@ def engine_info(cfg: Config) -> dict[str, str]:
         try:  # LoRA adapters loaded with --lora (the dpo arm), e.g. "dpo_all40-f16.gguf@1.0"
             adapters = requests.get(url.rsplit("/v1", 1)[0] + "/lora-adapters", timeout=10).json()
             info["lora"] = ",".join(f"{a['path'].rsplit('/', 1)[-1]}@{a['scale']}" for a in adapters) or "none"
+            for a in adapters:  # record which adapter file is loaded, so a draft adapter can't be mixed up again
+                gguf = Path(a["path"])
+                info["lora_gguf_sha256"] = hashlib.sha256(gguf.read_bytes()).hexdigest()
+                src = gguf.parent / "adapter_model.safetensors"  # the PEFT adapter it was converted from
+                if src.exists():
+                    info["lora_adapter_sha256"] = hashlib.sha256(src.read_bytes()).hexdigest()
         except Exception:
             info["lora"] = "none"
     return info

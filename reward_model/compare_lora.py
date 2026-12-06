@@ -7,7 +7,7 @@ position with the adapter off and on, in both engines. Compare top-1 tokens and 
 On COOK (outputs in ~/goal-drift-work/lora_compare):
   sbatch reward_model/cook_compare_lora.sbatch hf      # HF fp16 + PEFT on 3 T4s (the venv's torch has no Blackwell kernels)
   sbatch reward_model/cook_compare_lora.sbatch llama   # llama-server Q8 + --lora on a 1080 Ti (no T4 kernels), then the report
-Result: reward_model/results/lora_compare.txt
+Result: reward_model/results/lora_compare/ (report.txt, plus the raw hf.json and llama.json)
 """
 import argparse
 import json

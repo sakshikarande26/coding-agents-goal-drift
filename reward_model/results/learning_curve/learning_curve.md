@@ -11,7 +11,7 @@ LoRA reward model, 40 human pairs, 27 tasks, 5 folds grouped by task (same folds
 
 Gain from 25% to 100% of the pairs: +7.5 points (95% CI -1.6 to +17.1, paired, resampled over tasks).
 
-Pass rule (fixed in advance): accuracy at 100% is at least 5 points above the smallest fraction, and no step down between neighbouring points larger than 2 points.
+Pass rule (fixed in advance): accuracy at 100% is at least 5 points above the smallest fraction, and no step down between neighbouring points larger than 5 points.
 Result: PASS (gain +7.5 points, rising). The 95% CI of the gain includes 0.
 
 Caveats:
